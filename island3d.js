@@ -13,7 +13,7 @@ var renderer, scene, camera, hemi, sun, raycaster, ndc;
 var world = $('world3d'), canvas = $('c3d'), labRoot = $('lab3d');
 var prefs = lsGet(KEY_3D, {sky:'now', sound:false, hint:true});
 var cam = {yaw:Math.PI / 4, pitch:.55, dist:8.5, tx:0, ty:0, tz:0, overview:false, ovYaw:0};
-var O = {blds:{}, pick:[], tags:[], zoneTags:[], avs:{}, lamps:[], anim:[]};
+var O = {blds:{}, pick:[], tags:[], zoneTags:[], avs:{}, lamps:[], anim:[], glows:[]};
 var keys = {}, lastT = 0, rafId = 0, sky = {dk:-1}, lastZone = null, bannerT = 0;
 
 var PAL = {grass:'#9edb6f', grass2:'#8ad062', sand:'#fdf1cf', wet:'#d9c08a', deep:'#2a86a8', shallow:'#6fd0d8',
@@ -121,6 +121,7 @@ function ensureOnrm(g){
 function noPick(){}
 function inkMesh(m, th){
   ensureOnrm(m.geometry);
+  th *= m.userData.inkK || 1;                     // Blender 模型的頂點被壓縮成 -1..1，描邊粗細要換回模型單位
   var o = m.isInstancedMesh ? new T3.InstancedMesh(m.geometry, inkMat(th), m.count) : new T3.Mesh(m.geometry, inkMat(th));
   if (m.isInstancedMesh){ o.instanceMatrix = m.instanceMatrix; o.frustumCulled = false; m.parent.add(o); }
   else m.add(o);
@@ -136,13 +137,74 @@ function inkAll(g, th){
 }
 function shadowAll(g){ g.traverse(function(m){ if (m.isMesh){ m.castShadow = true; m.receiveShadow = true; } }); return g; }
 
+/* ---------- Blender 模型套件（assets/island-kit.glb，由 blender/build_island_kit.py 產生） ----------
+ * 地標、屋頂、門、遮陽棚、圓頂、燈塔頂、海岸岩石都在 Blender 建模，環境光遮蔽（AO）已經烘焙在頂點色。
+ * 載入失敗（舊瀏覽器不支援 import map、網路斷線）KIT 就是 null，各處自動退回原本程式拼的造型。
+ * 材質名稱就是指令：VC＝頂點色、ROOF/WALL/ACCENT/TRIM/STRIPE＝依場地主色上色、GLOW_/GLASS_＝發光／半透明、LAMP＝夜燈。 */
+var KIT_URL = 'assets/island-kit.glb?v=1';
+var KIT_AO_URL = 'assets/terrain-ao.png?v=1';
+var THREE_EX = 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/';
+var KIT = null;
+function loadKit(){
+  if (/[?&]kit=0\b/.test(location.search)) return Promise.resolve();      // ?kit=0：測試不用 Blender 模型的樣子
+  // GLTFLoader 內部 import 'three'，靠 index.html 的 import map 指到同一份 three.module.js
+  return Promise.all([import(THREE_EX + 'loaders/GLTFLoader.js'), import(THREE_EX + 'libs/meshopt_decoder.module.js')]).then(function(m){
+    var ld = new m[0].GLTFLoader(); ld.setMeshoptDecoder(m[1].MeshoptDecoder);
+    return new Promise(function(res, rej){ ld.load(KIT_URL, res, null, rej); });
+  }).then(function(gl){
+    var k = {}; gl.scene.children.forEach(function(o){ k[o.name] = o; }); KIT = k;
+  }).catch(function(e){ KIT = null; if (window.console) console.warn('[startup-island 3d] Blender 模型載入失敗，改用程式造型', e); });
+}
+var KIT_SHARED = {}, KIT_DEF = {ROOF:'#e85d5d', WALL:'#f3ead9', ACCENT:'#8a7bd8', TRIM:'#ffffff', STRIPE:'#ff6f91'};
+function kitMat(name, ctx){
+  var c = ctx || {}, m;
+  if (/^GLOW_/.test(name)) m = KIT_SHARED[name] || (KIT_SHARED[name] = glow('#' + name.slice(5), .35, 1.8));
+  else if (/^GLASS_/.test(name)){ var gc = '#' + name.slice(6); m = KIT_SHARED[name] || (KIT_SHARED[name] = std(gc, {transparent:true, opacity:.72, emissive:gc, emissiveIntensity:.25, depthWrite:false})); }
+  else if (name === 'LAMP') return c.LAMP || O.bulbMat;
+  else {
+    var cache = c.cache || KIT_SHARED, key = name + ':' + (c[name] || '');   // 建築各自一份（擋住鏡頭變半透明時才不會連別棟一起變）
+    m = cache[key] || (cache[key] = std(name === 'VC' ? '#ffffff' : (c[name] || KIT_DEF[name] || '#ffffff'), {vertexColors:true}));
+    if (cache !== KIT_SHARED) return m;
+  }
+  m.userData.shared = true; return m;
+}
+// 複製一個模型：回傳外包 Group（原點＝模型原點）。ctx.anim 列出要轉動的零件名稱 → g.userData.piv[名稱] 是可以轉的軸心 Group
+function kitPart(name, ctx){
+  var src = KIT && KIT[name]; if (!src) return null;
+  ctx = ctx || {};
+  var wrap = new T3.Group(), o = src.clone(true); wrap.add(o); wrap.name = 'kit:' + name;
+  o.traverse(function(m){
+    if (!m.isMesh) return;
+    var mats = Array.isArray(m.material) ? m.material : [m.material];
+    var out = mats.map(function(mt){ return kitMat(mt.name || 'VC', ctx); });
+    m.material = Array.isArray(m.material) ? out : out[0];
+    for (var p = m; p && p !== wrap; p = p.parent) if (/noink/i.test(p.name)) m.userData.noInk = true;
+    if (/^(GLOW_|GLASS_|LAMP)/.test(mats[0].name || '')) m.userData.noInk = true;
+    if (ctx.noInk) m.userData.noInk = true;
+  });
+  wrap.updateMatrixWorld(true);
+  var s = new T3.Vector3();
+  o.traverse(function(m){ if (m.isMesh){ m.matrixWorld.decompose(new T3.Vector3(), new T3.Quaternion(), s); m.userData.inkK = 1 / Math.max(1e-3, (s.x + s.y + s.z) / 3); } });
+  wrap.userData.piv = {};
+  (ctx.anim || []).forEach(function(nm){                    // 由外而內：子零件的軸心掛在父零件的軸心底下
+    var n = wrap.getObjectByName(nm); if (!n || !n.userData.pw) return;
+    var pw = n.userData.pw, host = wrap, base = [0, 0, 0];
+    for (var p = n.parent; p; p = p.parent){ var hp = wrap.userData.piv[p.name]; if (hp){ host = hp; base = hp.userData.pw; break; } }
+    var g = new T3.Group(); g.position.set(pw[0] - base[0], pw[1] - base[1], pw[2] - base[2]); g.userData.pw = pw;
+    host.add(g); wrap.updateMatrixWorld(true); g.attach(n);
+    wrap.userData.piv[nm] = g;
+  });
+  return wrap;
+}
+
 function buildTerrain(){
   var x0 = -6, x1 = 24, step = .2, n = Math.round((x1 - x0) / step) + 1;
-  var pos = new Float32Array(n * n * 3), cols = new Float32Array(n * n * 3), idx = [], c = new T3.Color();
+  var pos = new Float32Array(n * n * 3), cols = new Float32Array(n * n * 3), uvs = new Float32Array(n * n * 2), idx = [], c = new T3.Color();
+  O.terrainGrid = {x0:x0, x1:x1, step:step, n:n};
   for (var j = 0; j < n; j++) for (var i = 0; i < n; i++){
     var gx = x0 + i * step, gy = x0 + j * step, y = landY(gx, gy), k = (j * n + i) * 3;
     var noise = .5 + .5 * Math.sin(gx * 1.7 + Math.sin(gy * 1.3) * 2) * Math.cos(gy * 1.1 - gx * .4);
-    pos[k] = gx; pos[k + 1] = y; pos[k + 2] = gy;
+    pos[k] = gx; pos[k + 1] = y; pos[k + 2] = gy; uvs[(j * n + i) * 2] = i / (n - 1); uvs[(j * n + i) * 2 + 1] = j / (n - 1);   // uv：給 Blender 烘焙的地面陰影貼圖
     c.set(terrainColor(gx, gy, y, noise));
     var v = .94 + noise * .08; cols[k] = c.r * v; cols[k + 1] = c.g * v; cols[k + 2] = c.b * v;
     if (i < n - 1 && j < n - 1){ var a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); }
@@ -150,11 +212,31 @@ function buildTerrain(){
   var g = new T3.BufferGeometry();
   g.setAttribute('position', new T3.BufferAttribute(pos, 3));
   g.setAttribute('color', new T3.BufferAttribute(cols, 3));
+  g.setAttribute('uv', new T3.BufferAttribute(uvs, 2));
   g.setIndex(idx); g.computeVertexNormals();
   var m = new T3.Mesh(g, new T3.MeshToonMaterial({vertexColors:true, gradientMap:toonGrad()}));
   m.receiveShadow = true; m.name = 'terrain';
   var bed = new T3.Mesh(new T3.PlaneGeometry(160, 160), std(PAL.deep, {roughness:1})); bed.rotation.x = -Math.PI / 2; bed.position.set(C[0], -1.72, C[1]); scene.add(bed);
   scene.add(m); O.terrain = m;
+  loadTerrainAO();
+}
+// 地面的環境光遮蔽（房子、樹、地標底下與山谷自然變暗）：Blender 依 bakeDump() 的場景烘焙成 assets/terrain-ao.png，當成乘法貼圖
+function loadTerrainAO(){
+  if (/[?&]kit=0\b/.test(location.search)) return;
+  new T3.TextureLoader().load(KIT_AO_URL, function(tex){
+    tex.colorSpace = T3.NoColorSpace; tex.anisotropy = 4;
+    O.terrain.material.map = tex; O.terrain.material.needsUpdate = true;
+  }, null, function(){});
+}
+// 給 blender/bake_terrain_ao.py 的場景資料：地形高度＋遮擋物（建築、地標、拱門的外框，樹冠，岩石）
+function bakeDump(){
+  var pa = O.terrain.geometry.attributes.position, h = [];
+  for (var i = 0; i < pa.count; i++) h.push(Math.round(pa.getY(i) * 1000) / 1000);
+  return {grid:O.terrainGrid, h:h, sea:SEA,
+    boxes:TOOLS.map(function(t){ var b = O.blds[t.id]; return [t.gx - t.s, b.base - .05, t.gy - t.s, t.gx + t.s, b.top - .1, t.gy + t.s].map(function(v){ return Math.round(v * 1000) / 1000; }); }),
+    cyls:(O.markCyls || []).map(function(c){ return c.map(function(v){ return Math.round(v * 1000) / 1000; }); }),
+    trees:O.trees.map(function(t){ return [t.gx, t.y, t.gy, t.big ? 1.3 : 1, t.pine ? 1 : 0]; }),
+    rocks:(O.rocks || []).map(function(r){ return [r[0], landY(r[0], r[1]), r[1], r[2]]; })};
 }
 
 function buildWater(){
@@ -193,7 +275,7 @@ function buildRoads(){
   var mat = std(PAL.road, {roughness:.9, polygonOffset:true, polygonOffsetFactor:-2, side:T3.DoubleSide});
   var edge = std('#c9c0a6', {roughness:.95, polygonOffset:true, polygonOffsetFactor:-1, side:T3.DoubleSide});
   var plank = std('#c79a62'), beam = std('#7d5530'), lampPole = std('#3c4a52', {roughness:.5}), bulbMat = std('#fff3c4', {emissive:'#ffcf6b', emissiveIntensity:0});
-  O.bulbMat = bulbMat;
+  O.bulbMat = bulbMat; bulbMat.userData.shared = true;
   for (var s = 0; s + 48 < ROAD_S.length; s += 49){
     var road = ROAD_S.slice(s, s + 49), runs = [], run = [], land = [], seg = [];
     road.forEach(function(q, i){
@@ -263,6 +345,16 @@ function buildBuilding(t){
   var wm = st === 'pavilion' || st === 'civic' || st === 'lighthouse' ? null : wallMat(wall, cols, st === 'house' || st === 'warehouse' ? 1 : rows);
   var foot = new T3.Mesh(new T3.BoxGeometry(w + .12, .4, w + .12), std('#cfc6b4')); foot.position.y = -.17; g.add(foot);
   var top = h;
+  // Blender 零件：ROOF＝場地主色、WALL＝外牆色、ACCENT＝深一階的主色；每棟各自一份材質
+  var kctx = {cache:{}, ROOF:z.color, WALL:wall, ACCENT:accent, TRIM:'#ffffff', STRIPE:z.color};
+  function kit(name, x, y, zz, sx, sy, sz, ry, opt){
+    if (opt) for (var k in opt) kctx[k] = opt[k];
+    var p = kitPart(name, kctx); if (opt){ delete kctx.noInk; delete kctx.LAMP; }
+    if (!p) return null;
+    p.position.set(x || 0, y || 0, zz || 0); p.scale.set(sx || 1, sy || sx || 1, sz || sx || 1); if (ry) p.rotation.y = ry;
+    g.add(p); return p;
+  }
+  function kdoor(){ return kit('bk_door', 0, 0, w / 2 + .005, Math.min(1, w * 1.25)); }
 
   function body(height, mat, width){ var bw = width || w, m = new T3.Mesh(new T3.BoxGeometry(bw, height, bw), mat); m.position.y = height / 2; g.add(m); return m; }
   if (st === 'pavilion'){
@@ -270,13 +362,14 @@ function buildBuilding(t){
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function(p){ var post = new T3.Mesh(new T3.CylinderGeometry(.035, .035, h, 8), std('#9a6b3f')); post.position.set(p[0] * w * .38, h / 2, p[1] * w * .38); g.add(post); });
     var lantern = new T3.Mesh(new T3.SphereGeometry(.07, 12, 10), std('#fff1c9', {emissive:'#ffc35c', emissiveIntensity:0})); lantern.position.y = h - .12; g.add(lantern);
     t.emis = [lantern.material];
-    var r = pyramid(w * 1.25, rh, roofM); r.position.y += h; g.add(r); top = h + rh;
+    if (!kit('bk_roof_hip', 0, h - .02, 0, w * 1.32, rh * 1.05, w * 1.32)){ var r = pyramid(w * 1.25, rh, roofM); r.position.y += h; g.add(r); }
+    top = h + rh;
   } else if (st === 'tent'){                                     // 歡樂遊樂園：直條紋馬戲帳篷＋三角旗
     var tc = z.color, stripe = function(n, wd){ return canvasTex(256, 64, function(x, W, H){ x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H); x.fillStyle = tc; for (var i = 0; i < n; i++) if (i % 2 === 0) x.fillRect(i * W / n, 0, W / n + 1, H); if (wd){ x.fillStyle = '#ffd23f'; x.fillRect(0, H - 6, W, 6); } }); };
     var wallT = mesh(new T3.CylinderGeometry(w * .62, w * .66, h, 16, 1, true), std('#ffffff', {map:stripe(16, true), side:T3.DoubleSide}), 0, h / 2, 0, g);
     mesh(new T3.CylinderGeometry(w * .6, w * .6, .02, 16), std('#e8dcc6'), 0, .01, 0, g);
     var cone = mesh(new T3.ConeGeometry(w * .8, rh, 16, 1, true), std('#ffffff', {map:stripe(16), side:T3.DoubleSide}), 0, h + rh / 2, 0, g);
-    var trim = mesh(new T3.TorusGeometry(w * .78, .03, 6, 24), std('#ffd23f'), 0, h + .01, 0, g); trim.rotation.x = Math.PI / 2;
+    if (!kit('bk_valance', 0, h + .01, 0, w * .79)){ var trim = mesh(new T3.TorusGeometry(w * .78, .03, 6, 24), std('#ffd23f'), 0, h + .01, 0, g); trim.rotation.x = Math.PI / 2; }
     var door = mesh(new T3.BoxGeometry(.2, .3, .04), std(hexMix(tc, '#14303d', .45)), 0, .15, w * .64, g);
     mesh(new T3.CylinderGeometry(.01, .01, .35, 5), std('#14303d'), 0, h + rh + .17, 0, g);
     var pen = mesh(new T3.PlaneGeometry(.2, .12), std(['#ffd23f', '#4f9dff', '#6fcf5a', '#ff6f59'][hv % 4], {side:T3.DoubleSide}), .1, h + rh + .28, 0, g); pen.userData.noInk = true;
@@ -287,8 +380,10 @@ function buildBuilding(t){
     var tower = new T3.Mesh(new T3.CylinderGeometry(.17, .27, h, 18), wallPlain); tower.position.y = h / 2; g.add(tower);
     [.25, .6].forEach(function(f){ var band = new T3.Mesh(new T3.CylinderGeometry(.27 - f * .1 + .006, .27 - (f + .12) * .1 + .006, h * .12, 18), std('#e05a47')); band.position.y = h * (f + .06); g.add(band); });
     var lampM = std('#fff6d0', {emissive:'#ffd36b', emissiveIntensity:.3, transparent:true, opacity:.9});
-    var lamp = new T3.Mesh(new T3.CylinderGeometry(.15, .15, .2, 12), lampM); lamp.position.y = h + .1; g.add(lamp);
-    var cap = new T3.Mesh(new T3.ConeGeometry(.2, rh + .1, 12), std('#e05a47')); cap.position.y = h + .2 + (rh + .1) / 2; g.add(cap);
+    if (!kit('bk_lighthouse_top', 0, h, 0, 1, 1, 1, 0, {LAMP:lampM})){
+      var lamp = new T3.Mesh(new T3.CylinderGeometry(.15, .15, .2, 12), lampM); lamp.position.y = h + .1; g.add(lamp);
+      var cap = new T3.Mesh(new T3.ConeGeometry(.2, rh + .1, 12), std('#e05a47')); cap.position.y = h + .2 + (rh + .1) / 2; g.add(cap);
+    }
     var beam = new T3.Mesh(new T3.ConeGeometry(.9, 6, 20, 1, true), new T3.MeshBasicMaterial({color:'#ffe9a3', transparent:true, opacity:0, depthWrite:false, side:T3.DoubleSide, blending:T3.AdditiveBlending}));
     beam.geometry.translate(0, -3, 0); beam.rotation.z = Math.PI / 2; beam.userData.noInk = true;
     var pivot = new T3.Group(); pivot.position.y = h + .1; pivot.add(beam); g.add(pivot);
@@ -297,23 +392,34 @@ function buildBuilding(t){
     var main = body(h, wm ? [wm, wm, wallPlain, wallPlain, wm, wm] : wallPlain);
     if (wm) t.emis = [wm];
     if (st === 'house' || st === 'warehouse'){
-      var gr = gable(w + .14, w + .14, rh || .3, roofM); gr.position.y = h; g.add(gr); top = h + (rh || .3);
-      var door = new T3.Mesh(new T3.BoxGeometry(st === 'warehouse' ? w * .4 : .16, st === 'warehouse' ? h * .6 : .26, .02), std(st === 'warehouse' ? '#5a4632' : '#8a5a34'));
-      door.position.set(0, (st === 'warehouse' ? h * .6 : .26) / 2, w / 2 + .011); g.add(door);
-      if (st === 'house'){ var ch = new T3.Mesh(new T3.BoxGeometry(.1, .25, .1), std('#9b6b4b')); ch.position.set(w * .25, h + .22, -w * .15); g.add(ch); }
+      var rr = rh || .3;
+      if (!kit('bk_roof_gable', 0, h, 0, w + .14, rr, w + .14)){ var gr = gable(w + .14, w + .14, rr, roofM); gr.position.y = h; g.add(gr); }
+      top = h + rr;
+      var kd = st === 'warehouse' ? kit('bk_door_wide', 0, 0, w / 2 + .005, w * .42 / .44, h * .6 / .66, 1) : kdoor();
+      if (!kd){
+        var dr = new T3.Mesh(new T3.BoxGeometry(st === 'warehouse' ? w * .4 : .16, st === 'warehouse' ? h * .6 : .26, .02), std(st === 'warehouse' ? '#5a4632' : '#8a5a34'));
+        dr.position.set(0, (st === 'warehouse' ? h * .6 : .26) / 2, w / 2 + .011); g.add(dr);
+      }
+      if (st === 'house'){
+        var cx = w * .25, cy = h + rr * (1 - cx / ((w + .14) / 2)) - .08;
+        if (!kit('bk_chimney', cx, cy, -w * .15)){ var ch = new T3.Mesh(new T3.BoxGeometry(.1, .25, .1), std('#9b6b4b')); ch.position.set(w * .25, h + .22, -w * .15); g.add(ch); }
+        [-1, 1].forEach(function(sd){ kit('bk_planter', sd * w * .3, 0, w / 2 + .07, 1, 1, 1, 0, {noInk:true}); });
+      }
     } else if (st === 'school'){
       var slab = new T3.Mesh(new T3.BoxGeometry(w + .1, .07, w + .1), roofM); slab.position.y = h + .035; g.add(slab);
       var pole = new T3.Mesh(new T3.CylinderGeometry(.015, .015, .8, 6), std('#3c4a52')); pole.position.set(-w / 2 + .08, h + .4, -w / 2 + .08); g.add(pole);
       var flag = new T3.Mesh(new T3.PlaneGeometry(.32, .2), std(z.color, {side:T3.DoubleSide})); flag.position.set(-w / 2 + .25, h + .68, -w / 2 + .08); flag.userData.noInk = true; g.add(flag);
       O.anim.push(function(tm){ flag.rotation.y = Math.sin(tm * 3 + hv) * .25; });
       var clockM = new T3.Mesh(new T3.CylinderGeometry(.11, .11, .02, 20), std('#ffffff')); clockM.rotation.x = Math.PI / 2; clockM.position.set(0, h - .2, w / 2 + .012); g.add(clockM);
+      kit('bk_cupola', w * .12, h + .07, w * .05, 1.05); kdoor();
       top = h + .9;
     } else if (st === 'civic'){
       main.scale.set(.82, 1, .82);
       var podium = new T3.Mesh(new T3.BoxGeometry(w + .2, .1, w + .2), std('#e8e1d2')); podium.position.y = .05; g.add(podium);
       var colM = std('#ffffff'), face = w * .41 + .06;
       [-.36, -.12, .12, .36].forEach(function(f){
-        [[f * w, face], [face, f * w]].forEach(function(p){ var c2 = new T3.Mesh(new T3.CylinderGeometry(.045, .05, h - .1, 10), colM); c2.position.set(p[0], h / 2, p[1]); g.add(c2); });
+        [[f * w, face], [face, f * w]].forEach(function(p){ var c2 = new T3.Mesh(new T3.CylinderGeometry(.045, .05, h - .1, 10), colM); c2.position.set(p[0], h / 2, p[1]); g.add(c2);
+          kit('bk_col_base', p[0], .05, p[1], 1, 1, 1, 0, {noInk:true}); kit('bk_col_cap', p[0], h, p[1], 1, 1, 1, 0, {noInk:true}); });
       });
       var roof = new T3.Mesh(new T3.BoxGeometry(w + .16, .1, w + .16), accM); roof.position.y = h + .05; g.add(roof);
       var ped = gable(w + .16, w + .16, .22, roofM); ped.position.y = h + .1; g.add(ped);
@@ -321,6 +427,8 @@ function buildBuilding(t){
     } else if (st === 'shop'){
       var roofS = new T3.Mesh(new T3.BoxGeometry(w + .04, .05, w + .04), accM); roofS.position.y = h + .025; g.add(roofS);
       [0, 1].forEach(function(side){
+        var aw = kit('bk_awning', 0, .58, 0, w + .02, 1, 1);
+        if (aw){ var hold = new T3.Group(); hold.rotation.y = side ? Math.PI / 2 : 0; g.add(hold); hold.add(aw); aw.position.z = w / 2 + .005; return; }
         for (var i = 0; i < 6; i++){
           var stripe = new T3.Mesh(new T3.BoxGeometry(w / 6, .02, .26), std(i % 2 ? '#ffffff' : z.color));
           var a = new T3.Group(); a.add(stripe); stripe.position.z = .13;
@@ -330,9 +438,11 @@ function buildBuilding(t){
       });
       top = h + .05;
     } else if (st === 'observatory'){
-      var dome = new T3.Mesh(new T3.SphereGeometry(w * .45, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), std('#eef2f4', {roughness:.35, metalness:.3}));
-      dome.position.y = h; g.add(dome);
-      var slit = new T3.Mesh(new T3.BoxGeometry(.06, .02, w * .9), accM); slit.position.y = h + w * .44; g.add(slit);
+      if (!kit('bk_dome', 0, h, 0, w * .45, w * .45, w * .45, -Math.PI / 4)){
+        var dome = new T3.Mesh(new T3.SphereGeometry(w * .45, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), std('#eef2f4', {roughness:.35, metalness:.3}));
+        dome.position.y = h; g.add(dome);
+        var slit = new T3.Mesh(new T3.BoxGeometry(.06, .02, w * .9), accM); slit.position.y = h + w * .44; g.add(slit);
+      }
       top = h + w * .45;
     } else if (st === 'spire'){
       main.scale.set(.8, 1, .8);
@@ -344,7 +454,13 @@ function buildBuilding(t){
       top = h + 1.35;
     } else {                                                   // office、tower
       var cap2 = new T3.Mesh(new T3.BoxGeometry(w + .04, .06, w + .04), roofM); cap2.position.y = h + .03; g.add(cap2);
-      if (hv % 2){ var rb = .22 + (hv % 3) * .1, box = new T3.Mesh(new T3.BoxGeometry(w * .42, rb, w * .42), accM); box.position.y = h + rb / 2; g.add(box); top = h + rb; }
+      kdoor();
+      if (KIT){                                                // 屋頂設備：冷氣、水塔、太陽能板、碟型天線（依工具 id 固定挑）
+        var PROPS = [['bk_tank', 'bk_ac'], ['bk_solar', 'bk_ac'], ['bk_dish', 'bk_tank'], ['bk_solar', 'bk_dish']][hv % 4];
+        kit(PROPS[0], -w * .18, h + .06, -w * .12, 1.1, 1.1, 1.1, (hv % 7) * .4, {noInk:PROPS[0] !== 'bk_tank'});
+        kit(PROPS[1], w * .22, h + .06, w * .2, 1, 1, 1, (hv % 5) * .5, {noInk:true});
+        top = h + .42;
+      } else if (hv % 2){ var rb = .22 + (hv % 3) * .1, box = new T3.Mesh(new T3.BoxGeometry(w * .42, rb, w * .42), accM); box.position.y = h + rb / 2; g.add(box); top = h + rb; }
       if (st === 'tower' && hv % 3 === 0){ var ant2 = new T3.Mesh(new T3.CylinderGeometry(.01, .01, .5, 5), std('#14303d')); ant2.position.y = top + .25; g.add(ant2); top += .5; }
     }
   }
@@ -357,7 +473,7 @@ function buildBuilding(t){
   g.traverse(function(m){ if (m.isMesh){ m.userData.id = t.id; O.pick.push(m); } });
   scene.add(g);
   var mats = [];
-  g.traverse(function(m){ if (m.isMesh) (Array.isArray(m.material) ? m.material : [m.material]).forEach(function(mt){ if (mats.indexOf(mt) < 0){ mt.userData.op = mt.opacity; mats.push(mt); } }); });
+  g.traverse(function(m){ if (m.isMesh) (Array.isArray(m.material) ? m.material : [m.material]).forEach(function(mt){ if (mats.indexOf(mt) < 0 && !mt.userData.shared){ mt.userData.op = mt.opacity; mats.push(mt); } }); });
   inkAll(g, .016);
   O.blds[t.id] = {t:t, g:g, flag:fl, base:base, top:base + top, mats:mats, lines:g.userData.inks, fade:1, box:new T3.Box3().setFromObject(g)};
 }
@@ -721,6 +837,44 @@ function buildMerlin(){
     var k = 1 + (Math.sin(tm * 3.2) * .5 + .5) * .22; ring.scale.set(k, k, 1); ring.material.opacity = .85 - (k - 1) * 2.4;
   });
 }
+// Blender 版地標：r 跟程式版一樣（決定放大倍數），anim 是要轉動的零件；沒有模型就回傳 0，改用 MARKS 程式版
+var KIT_MARKS = {
+  idea:{r:.38, f:function(g){ O.anim.push(function(tm){ g.rotation.y = tm * .4; }); }},
+  strategy:{r:.4, anim:['flag_noink'], f:function(g, P){ O.anim.push(function(tm){ P.flag_noink.rotation.y = Math.sin(tm * 2.6) * .3; }); }},
+  school:{r:.55, anim:['seat'], f:function(g, P){ O.anim.push(function(tm){ P.seat.rotation.x = Math.sin(tm * 1.8) * .45; }); }},
+  fund:{r:.5, anim:['coin'], f:function(g, P){ var c = P.coin, y0 = c.position.y; O.anim.push(function(tm){ var k = (tm * .5) % 1; c.position.y = y0 - k * .3; c.rotation.y = tm * 3; c.visible = k < .9; }); }},
+  brand:{r:.35, anim:['balloon0', 'balloon1', 'balloon2'], f:function(g, P){
+    var bs = [P.balloon0, P.balloon1, P.balloon2], y0 = bs.map(function(b){ return b.position.y; });
+    O.anim.push(function(tm){ bs.forEach(function(b, i){ b.position.y = y0[i] + Math.sin(tm * 1.4 + i) * .04; b.rotation.y = Math.sin(tm * .8 + i) * .5; }); });
+  }},
+  ecom:{r:.7, anim:['jib'], f:function(g, P){ O.anim.push(function(tm){ P.jib.rotation.y = Math.sin(tm * .35) * .9; }); }},
+  play:{r:.5, anim:['wheel', 'car0', 'car1', 'car2', 'car3', 'car4', 'car5'], f:function(g, P){
+    O.anim.push(function(tm){ var a = tm * .2; P.wheel.rotation.z = a; for (var i = 0; i < 6; i++) P['car' + i].rotation.z = -a; });
+  }},
+  ops:{r:.45, anim:['gear'], f:function(g, P){ O.anim.push(function(tm){ P.gear.rotation.z = tm * .6; }); }},
+  calc:{r:.5, ctx:function(z){ return {ACCENT:hexMix(z.color, '#14303d', .3), TRIM:'#f3ead9'}; }, f:function(g, P, z){
+    var cv = document.createElement('canvas'); cv.width = 640; cv.height = 392;      // 看板內容仍由 Google 試算表畫在畫布上
+    var tex = new T3.CanvasTexture(cv); tex.colorSpace = T3.SRGBColorSpace; tex.anisotropy = 4;
+    O.boardDraw = function(){ drawBoardCanvas(cv); tex.needsUpdate = true; };
+    O.boardDraw();
+    var face = mesh(new T3.PlaneGeometry(.98, .6), std('#ffffff', {map:tex, emissive:'#ffffff', emissiveMap:tex, emissiveIntensity:.05}), 0, .95, .037, g); face.userData.noInk = true;
+    O.glows.push({m:face.material, day:.05, night:.9});
+    var back = face.clone(); back.rotation.y = Math.PI; back.position.z = -.037; g.add(back);
+    var star = mesh(new T3.OctahedronGeometry(.09, 0), glow('#ffd23f', .5, 1.6), 0, 1.62, 0, g);
+    O.anim.push(function(tm){ star.rotation.y = tm * 2; star.position.y = 1.62 + Math.sin(tm * 2.4) * .04; });
+    g.userData.board = true;
+  }}
+};
+function kitMark(z, g){
+  var spec = KIT_MARKS[z.id]; if (!spec || !KIT) return 0;
+  var ctx = spec.ctx ? spec.ctx(z) : {ACCENT:z.color};
+  ctx.anim = spec.anim;
+  var w = kitPart('mark_' + z.id, ctx); if (!w) return 0;
+  var miss = (spec.anim || []).filter(function(nm){ return !w.userData.piv[nm]; });
+  if (miss.length){ if (window.console) console.warn('[startup-island 3d] 地標模型缺零件', z.id, miss); return 0; }
+  g.add(w); spec.f(g, w.userData.piv, z);
+  return spec.r;
+}
 function buildZoneMarks(){
   O.glows = O.glows || []; O.markSpots = [[MERLIN_AT[0], MERLIN_AT[1], .7]];   // 梅林的位置先占好，地標、樹、花都會讓開
   var hub = zoneById.hub, gates = [];
@@ -742,19 +896,21 @@ function buildZoneMarks(){
     var f1 = mesh(new T3.PlaneGeometry(.96, .33), sm, 0, 1.22, .027, gate), f2 = mesh(new T3.PlaneGeometry(.96, .33), sm, 0, 1.22, -.027, gate);
     f2.rotation.y = Math.PI; f1.userData.noInk = f2.userData.noInk = true;
     scene.add(inkAll(shadowAll(gate), .012));
+    [-1, 1].forEach(function(s2){ (O.markCyls = O.markCyls || []).push([gx + s2 * .52 * Math.cos(gate.rotation.y), gate.position.y, gy - s2 * .52 * Math.sin(gate.rotation.y), .06, 1.1]); });
     gates.push([gx, gy]);
     [-1, 1].forEach(function(s){ var c = Math.cos(gate.rotation.y), sn = Math.sin(gate.rotation.y); blockWalk(gx + s * .52 * c, gy - s * .52 * sn, .12); });
     // 地標
     var mk = MARKS[z.id]; if (!mk) return;
     var spot = z.id === 'calc' ? {at:BOARD_AT, room:.55} : z.id === 'play' ? {at:PLAY_WHEEL, room:.35} : freeSpot(z, gates); if (!spot.at || spot.room < .05) return;   // 看板位置固定，平面地圖和小地圖才對得上
     var g = new T3.Group(); scene.add(g);
-    var r = mk(g, z), k = Math.max(1.1, Math.min(2.1, (spot.room + .2) / r));
+    var r = kitMark(z, g) || mk(g, z), k = Math.max(1.1, Math.min(2.1, (spot.room + .2) / r));
     g.scale.setScalar(k); g.position.set(spot.at[0], landY(spot.at[0], spot.at[1]) - .01, spot.at[1]);
     g.rotation.y = Math.atan2(C[0] - spot.at[0], C[1] - spot.at[1]) - Math.PI / 2 + (z.id === 'calc' || z.id === 'ops' || z.id === 'play' ? Math.PI / 2 : 0);
     if (z.id === 'idea') g.rotation.y = 0;
     inkAll(shadowAll(g), .012);
     if (g.userData.board) g.traverse(function(m){ if (m.isMesh && !m.userData.ink){ m.userData.id = '__board'; O.pick.push(m); } });
     O.markSpots.push([spot.at[0], spot.at[1], r * k + .25]);
+    (O.markCyls = O.markCyls || []).push([spot.at[0], g.position.y, spot.at[1], r * k * .5, .35 * k]);
     blockWalk(spot.at[0], spot.at[1], r * k * .85);
   });
   // 品牌商店街：街道上方掛三角旗
@@ -779,6 +935,73 @@ function buildZoneMarks(){
       ring.rotation.x = Math.PI / 2 + .25; ring.userData.sp = q[2]; ring.raycast = noPick; scene.add(ring); O.rings.push(ring);
     });
     O.anim.push(function(tm){ O.rings.forEach(function(r2, i){ r2.rotation.z = tm * r2.userData.sp; r2.rotation.x = Math.PI / 2 + Math.sin(tm * .7 + i) * .25; }); });
+  }
+}
+
+/* ---------- 海岸岩石＋海上石柱（Blender 模型，同一種岩石用 InstancedMesh 一次畫完） ---------- */
+function kitGeo(name){                                   // 把模型攤平成一個浮點數幾何（模型座標），給 InstancedMesh 用
+  var w = kitPart(name, {}); if (!w) return null;
+  var out = null;
+  w.traverse(function(m){
+    if (!m.isMesh || out) return;
+    var g = new T3.BufferGeometry();
+    ['position', 'normal', 'color'].forEach(function(k){
+      var a = m.geometry.attributes[k]; if (!a) return;
+      var arr = new Float32Array(a.count * a.itemSize);
+      for (var i = 0; i < a.count; i++) for (var j = 0; j < a.itemSize; j++) arr[i * a.itemSize + j] = a.getComponent ? a.getComponent(i, j) : [a.getX(i), a.getY(i), a.getZ(i), a.getW(i)][j];
+      g.setAttribute(k, new T3.BufferAttribute(arr, a.itemSize));
+    });
+    if (m.geometry.index) g.setIndex(Array.from(m.geometry.index.array));
+    g.applyMatrix4(m.matrixWorld); g.attributes.normal && g.normalizeNormals();
+    out = g;
+  });
+  return out;
+}
+function buildCoast(){
+  O.rocks = [];
+  if (!KIT || !KIT.rock_0) return;
+  var r = rng(4242), geos = [0, 1, 2, 3, 4].map(function(i){ return kitGeo('rock_' + i); }), lists = [[], [], [], [], []], tries = 0, clusters = 0;
+  var boatR = (O.boats || []).map(function(b){ return b.r; });
+  function clear(gx, gy, pad){
+    if (typeof farBridgeDist === 'function' && farBridgeDist(gx, gy) < 1.4 + pad) return false;
+    if (typeof onFarIsland === 'function' && onFarIsland(gx, gy, .8)) return false;
+    var dp = DOCK_PIER, dcx = (dp[0][0] + dp[1][0]) / 2, dcy = (dp[0][1] + dp[2][1]) / 2;
+    if (Math.hypot(gx - dcx, gy - dcy) < 2.2) return false;
+    if (riverDist(gx, gy) < 1.4) return false;                                   // 河口留給船
+    var rc = Math.hypot(gx - C[0], gy - C[1]);
+    for (var i = 0; i < boatR.length; i++) if (Math.abs(rc - boatR[i]) < .9 + pad) return false;
+    for (var k = 0; k < O.rocks.length; k++) if (Math.hypot(gx - O.rocks[k][0], gy - O.rocks[k][1]) < O.rocks[k][2] + pad) return false;
+    return true;
+  }
+  while (clusters < 26 && tries++ < 3000){                // 一叢一叢：2～4 顆大小不同的石頭，散在沙灘外緣到淺水
+    var a = r() * Math.PI * 2, off = -.15 + r() * 1.1, rr = islandR(a) + off, cx = C[0] + Math.cos(a) * rr, cy = C[1] + Math.sin(a) * rr;
+    if (!clear(cx, cy, .4)) continue;
+    clusters++;
+    var n = 2 + Math.floor(r() * 3);
+    for (var j = 0; j < n; j++){
+      var gx = cx + (r() - .5) * .9, gy = cy + (r() - .5) * .9, v = Math.floor(r() * 5), sc = .6 + r() * (j ? .6 : 1.1);
+      lists[v].push([gx, gy, sc, r() * 6.28]);
+      O.rocks.push([gx, gy, .3 * sc]);
+      if (walkCells && walkableAt(gx, gy)) blockWalk(gx, gy, .22 * sc);
+    }
+  }
+  var m4 = new T3.Matrix4(), q = new T3.Quaternion(), e = new T3.Euler(), p = new T3.Vector3(), s = new T3.Vector3();
+  lists.forEach(function(L, v){
+    if (!L.length || !geos[v]) return;
+    var im = new T3.InstancedMesh(geos[v], std('#ffffff', {vertexColors:true}), L.length);
+    L.forEach(function(q4, i){ e.set((r() - .5) * .3, q4[3], (r() - .5) * .3); q.setFromEuler(e); s.setScalar(q4[2]); p.set(q4[0], landY(q4[0], q4[1]) - .06 * q4[2], q4[1]); im.setMatrixAt(i, m4.compose(p, q, s)); });
+    im.castShadow = im.receiveShadow = true; im.raycast = noPick; scene.add(im); inkMesh(im, .012);
+  });
+  // 海上石柱：環島航線內側，三根
+  var st = kitGeo('rock_stack'); if (!st) return;
+  var placed = 0; tries = 0;
+  while (placed < 3 && tries++ < 600){
+    var a2 = r() * Math.PI * 2, rr2 = islandR(a2) + 1.2 + r() * .5, gx2 = C[0] + Math.cos(a2) * rr2, gy2 = C[1] + Math.sin(a2) * rr2;
+    if (!clear(gx2, gy2, .6)) continue;
+    var sm = new T3.Mesh(st, std('#ffffff', {vertexColors:true})), k = .8 + r() * .35;
+    sm.position.set(gx2, SEA - .25, gy2); sm.scale.setScalar(k); sm.rotation.y = r() * 6.28;
+    shadowAll(sm); sm.raycast = noPick; scene.add(sm); inkMesh(sm, .012);
+    O.rocks.push([gx2, gy2, .55 * k]); placed++;
   }
 }
 
@@ -811,7 +1034,7 @@ function buildTrees(){
   O.trees = list.map(function(t, i){
     var isPine = pines.indexOf(t) >= 0, mesh = isPine ? pineM : roundM, k = isPine ? pines.indexOf(t) : rounds.indexOf(t);
     var a = new T3.Matrix4(), b = new T3.Matrix4(); trunk.getMatrixAt(i, a); mesh.getMatrixAt(k, b);
-    return {gx:t.gx, gy:t.gy, y:landY(t.gx, t.gy), parts:[[trunk, i, a], [mesh, k, b]], hidden:false};
+    return {gx:t.gx, gy:t.gy, y:landY(t.gx, t.gy), big:!!t.big, pine:isPine, parts:[[trunk, i, a], [mesh, k, b]], hidden:false};
   });
 }
 function buildFlowers(){
@@ -1597,7 +1820,9 @@ function soundTick(tm){
 /* ---------- 鏡頭與操作 ---------- */
 function camApply(dt){
   var tx, ty, tz, k = Math.min(1, dt * 4);
-  if (cam.overview){
+  if (intro.on) return introCam();
+  if (cam.focus){ tx = cam.focus[0]; ty = standY(cam.focus[0], cam.focus[1]) + (cam.focus[2] || .5); tz = cam.focus[1]; k = 1; }   // 測試／截圖用：鏡頭盯著指定位置
+  else if (cam.overview){
     if (!state.paused) cam.yaw += dt * .05;
     tx = C[0]; ty = 0; tz = C[1];
   } else { tx = walker.gx; ty = standY(walker.gx, walker.gy) + .35; tz = walker.gy; }
@@ -1605,6 +1830,45 @@ function camApply(dt){
   var cp = Math.cos(cam.pitch), x = cam.tx + Math.sin(cam.yaw) * cp * cam.dist, z = cam.tz + Math.cos(cam.yaw) * cp * cam.dist, y = cam.ty + Math.sin(cam.pitch) * cam.dist;
   y = Math.max(y, Math.max(SEA, landY(x, z)) + .25);
   camera.position.set(x, y, z); camera.lookAt(cam.tx, cam.ty, cam.tz);
+}
+/* ---------- 開場運鏡：每次開網頁第一次進立體島，鏡頭從外海飛越海岸、繞過指揮塔，降落到你的角色背後 ---------- */
+var intro = {on:false, t:0, last:0, dur:9.5}, KEY_INTRO = 'startupIslandIntro';
+function introWanted(){
+  if (REDUCED || /[?&]intro=0\b/.test(location.search)) return false;
+  try { return !sessionStorage.getItem(KEY_INTRO); } catch(e){ return true; }
+}
+function dirP(a, r, y){ return new T3.Vector3(C[0] + Math.sin(a) * r, y, C[1] + Math.cos(a) * r); }
+function startIntro(){
+  var hub = zoneById.hub, a0 = cam.yaw + Math.PI * .85, R0 = 16 * SPREAD;
+  var ty = standY(walker.gx, walker.gy) + .35, cp = Math.cos(cam.pitch);
+  var end = new T3.Vector3(walker.gx + Math.sin(cam.yaw) * cp * cam.dist, ty + Math.sin(cam.pitch) * cam.dist, walker.gy + Math.cos(cam.yaw) * cp * cam.dist);
+  var hubP = new T3.Vector3(hub.cx, LAND + 1.6, hub.cy);
+  intro.pos = new T3.CatmullRomCurve3([
+    dirP(a0, R0 * 2.6, 5.5), dirP(a0 - .25, R0 * 1.55, 7), dirP(a0 - .9, R0 * 1.05, 6.5),
+    new T3.Vector3(hubP.x + Math.sin(a0 - 1.6) * 4.2, 4.4, hubP.z + Math.cos(a0 - 1.6) * 4.2), end], false, 'centripetal');
+  intro.look = new T3.CatmullRomCurve3([
+    new T3.Vector3(C[0], 2.2, C[1]), new T3.Vector3(C[0], 1.2, C[1]), new T3.Vector3(C[0] * .6 + hubP.x * .4, 1.2, C[1] * .6 + hubP.z * .4),
+    hubP, new T3.Vector3(walker.gx, ty, walker.gy)], false, 'centripetal');
+  intro.on = true; intro.t = 0; intro.last = 0; intro.end = [walker.gx, ty, walker.gy];
+  world.classList.add('intro'); document.body.classList.add('intro3d-on');
+  var el = $('intro3d'); el.hidden = false; el.classList.remove('out');
+  try { sessionStorage.setItem(KEY_INTRO, '1'); } catch(e){}
+}
+function endIntro(){
+  if (!intro.on) return;
+  intro.on = false; world.classList.remove('intro'); document.body.classList.remove('intro3d-on');
+  cam.tx = intro.end[0]; cam.ty = intro.end[1]; cam.tz = intro.end[2];
+  var el = $('intro3d'); el.classList.add('out'); setTimeout(function(){ if (!intro.on) el.hidden = true; }, 900);
+}
+var LOOK3 = null;
+function introCam(){
+  var now = performance.now();                                     // 每格最多推進 0.1 秒：剛開始編譯著色器卡住時不會直接跳到結尾
+  intro.t += Math.min(.1, intro.last ? (now - intro.last) / 1000 : 0); intro.last = now;
+  var u = Math.min(1, intro.t / intro.dur), e = u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  var p = intro.pos.getPointAt(e); LOOK3 = intro.look.getPoint(e, LOOK3 || new T3.Vector3());
+  p.y = Math.max(p.y, Math.max(SEA, landY(p.x, p.z)) + .6);
+  camera.position.copy(p); camera.lookAt(LOOK3);
+  if (u >= 1) endIntro();
 }
 function setOverview(on){
   cam.overview = on;
@@ -1816,7 +2080,7 @@ function build(){
   var sc = sun.shadow.camera; sc.left = sc.bottom = -16 * SPREAD; sc.right = sc.top = 16 * SPREAD; sc.near = 1; sc.far = 70; sun.shadow.bias = -.0004; sun.shadow.normalBias = .02;
   scene.add(sun); scene.add(sun.target);
   raycaster = new T3.Raycaster(); ndc = new T3.Vector2(); V = new T3.Vector3();
-  buildTerrain(); buildWater(); buildRoads(); TOOLS.forEach(buildBuilding); buildDecor(); buildZoneMarks(); buildTrees(); buildFlowers(); buildSkyStuff(); buildScenery(); buildMerlin(); buildLabels(); buildFar();
+  buildTerrain(); buildWater(); buildRoads(); TOOLS.forEach(buildBuilding); buildDecor(); buildZoneMarks(); buildTrees(); buildFlowers(); buildSkyStuff(); buildScenery(); buildCoast(); buildMerlin(); buildLabels(); buildFar();
   O.ring = new T3.Mesh(new T3.RingGeometry(.42, .5, 40), new T3.MeshBasicMaterial({color:'#ff6f59', transparent:true, opacity:.9, side:T3.DoubleSide, depthWrite:false}));
   O.ring.rotation.x = -Math.PI / 2; scene.add(O.ring);
   built = true;
@@ -1828,7 +2092,8 @@ function build(){
 }
 function load(){
   if (loading) return loading;
-  loading = Promise.all([import(THREE_URL), document.fonts && document.fonts.ready]).then(function(r){ T3 = r[0]; build(); });   // 等字型好了，招牌字才不會用到備用字型
+  // 等字型好了，招牌字才不會用到備用字型；Blender 模型同時下載，失敗也不擋（KIT 會是 null，改用程式造型）
+  loading = Promise.all([import(THREE_URL), document.fonts && document.fonts.ready, loadKit()]).then(function(r){ T3 = r[0]; build(); });
   return loading;
 }
 function enter(){
@@ -1842,6 +2107,7 @@ function enter(){
     if (!active) return;
     resize(); lastT = performance.now(); cancelAnimationFrame(rafId); rafId = requestAnimationFrame(frame);
     if (prefs.sound) startSound();
+    if (introWanted() && $('story').hidden) startIntro();
   }).catch(function(err){
     loading = null; fail('立體引擎載入失敗（需要網路連線）。');
     if (window.console) console.warn('[startup-island 3d]', err);
@@ -1852,10 +2118,18 @@ function fail(msg){
   setTimeout(function(){ $('load3d').hidden = true; $('load3d').querySelector('p').textContent = '島嶼正在立起來…'; if (state.view === '3d') setView('map'); }, 2600);
 }
 function leave(){
+  if (intro.on){ endIntro(); $('intro3d').hidden = true; }
   active = false; cancelAnimationFrame(rafId); keys = {};
   world.classList.remove('on'); $('tip').classList.remove('show');
   stopSound();
 }
+
+// 開場運鏡：點畫面、按任何鍵、滾輪都會略過
+['pointerdown', 'wheel', 'touchstart'].forEach(function(ev){
+  world.addEventListener(ev, function(e){ if (!intro.on) return; endIntro(); e.stopPropagation(); if (e.cancelable && ev !== 'touchstart') e.preventDefault(); }, {capture:true, passive:false});
+});
+window.addEventListener('keydown', function(e){ if (intro.on && active){ endIntro(); e.stopPropagation(); } }, true);
+$('introSkip').addEventListener('click', function(e){ e.stopPropagation(); endIntro(); });
 
 $('tbSky').addEventListener('click', function(){
   var order = ['now', 'day', 'dusk', 'night'];
@@ -1981,6 +2255,7 @@ setMini(mini.on);
 window.Island3D = {
   enter:enter, leave:leave, links:buildLinks,
   overview:function(){ setOverview(!cam.overview); },
-  get active(){ return active; }, get built(){ return built; }, cam:cam, prefs:prefs, O:O, mini:mini, board:function(){ if (O.boardDraw) O.boardDraw(); }, get renderer(){ return renderer; }
+  get active(){ return active; }, get built(){ return built; }, cam:cam, prefs:prefs, O:O, mini:mini, board:function(){ if (O.boardDraw) O.boardDraw(); }, get renderer(){ return renderer; }, get kit(){ return KIT; },
+  intro:function(){ if (built && active){ intro.on = false; startIntro(); } }, get introOn(){ return intro.on; }, bakeDump:function(){ return bakeDump(); }
 };
 })();

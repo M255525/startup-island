@@ -314,3 +314,18 @@
 - `brand-name-checker` 放**品牌商店街**（shop），`POS [7.22,11.3]`＝商店街街口、兩排店面正北方（執行時 `(6.69,11.99)`，離社群規劃、行銷行事曆約 2 格，四面 `walkableAt` 通，梅林 `findPath` 29 步；掃描加了「離 `ROAD_S` ≥0.9」）。使用者只說「放到創業島」，選品牌商店街而非資金廣場：命名是品牌的第一步，和社群工具同一區最順。
 - 接力線 `l38`「選好地點 → 取店名 → 辦開業登記」（開店選址 → 品牌命名 → 開店清單）、`l39`「取好名字 → 規劃社群 → 開始發文」（品牌命名 → 社群規劃 → 社群貼文）；梅林別名：取名／命名／店名／品牌名／商標／撞名／註冊商標／智慧局／取名字。
 - meta 66→67、manual 53 個工具＋品牌商店街列；SW v39→v40。驗證：67 棟門口都走得到、抽屜與兩條接力線正確、梅林回答正確、無 console 錯誤。
+
+## Blender 模型＋地面陰影＋開場運鏡（2026-11-29）
+使用者要求「用 three.js 與 blender 改造創業島」，選了四項全做：場地地標精模、建築造型升級、島嶼地形與光影、開場運鏡，並同意直接推上 GitHub。
+- **模型套件 `assets/island-kit.glb`**（約 1.1 MB，33 個模型、5.5 萬面）由 **`blender/build_island_kit.py`** 用 bpy 程式建模（沒有手動 .blend 檔），**`blender/build.sh`** 一鍵重建：Blender 建模＋Cycles 把 AO（環境光遮蔽）烘焙進頂點色 → `gltf-transform meshopt --quantization-volume scene` 壓縮。腳本可用 `pip install bpy`（Python 3.13 / bpy 5.3）或 `blender -b -P` 跑。改模型只改腳本再跑 build.sh，**不要手改 glb**。
+  - 慣例：Blender Z 朝上、正面朝 -Y（＝three.js 的 +Z，門口方向）。**材質名稱就是指令**：`C_rrggbb` 固定色（烘焙後併成 `VC`，顏色×AO 寫在頂點色）、`GRAD_a_b` 依面朝上程度漸變（岩石長青苔）、`ROOF/WALL/ACCENT/TRIM/STRIPE` 由 three.js 依場地主色上色、`GLOW_` 發光、`GLASS_` 半透明、`LAMP` 夜燈（門口燈用 `O.bulbMat`，燈塔用自己的 `lampM`）。物件名含 `noink` 不描邊。動畫零件是子物件，extras `pw`＝軸心（模型座標，three.js 座標系）。
+  - `parent()` 前後一定要 `view_layer.update()`，否則剛設的位置會被 matrix_world 舊值蓋掉（摩天輪曾整個掉到地上，踩過）。壓縮**不能用 `gltf-transform optimize`**：它的 dedup 會把同屬性不同名稱的材質合併，名稱指令全部變成 VC。
+- **three.js 端（`island3d.js` 的 KIT 段落）**：`loadKit()` 跟 Three.js 同時下載（`load()` 的 Promise.all），GLTFLoader／MeshoptDecoder 從 jsdelivr 的 `three@0.160.0/examples/jsm/` 載入；GLTFLoader 會 `import 'three'`，靠 **`index.html` `<head>` 的 import map** 指到同一份 three.module.js（**升級 Three.js 要兩處一起改**）。載入失敗（不支援 import map、404、離線）→ `KIT=null`，所有地方退回原本程式造型，只有一則 console 警告。`?kit=0` 可強制看沒有 Blender 模型的樣子。
+  - `kitPart(name, ctx)` 複製模型＋換卡通材質；量化後網格節點帶縮放，`userData.inkK` 讓 `inkMesh()` 描邊粗細換回模型單位。`ctx.anim` 列出的零件會包一層軸心 Group（`wrap.userData.piv[名稱]`），用 extras `pw` 定位，壓縮改了節點矩陣也照樣轉對。建築用 `ctx.cache` 各自一份材質（擋到鏡頭變半透明時才不會連別棟一起變）；共用材質標 `userData.shared`，不進 `b.mats`。
+  - 建築：涼亭→翹角攢尖頂 `bk_roof_hip`、住家／倉庫→瓦片山牆屋頂 `bk_roof_gable`＋門 `bk_door`／捲門 `bk_door_wide`＋煙囪＋門口花箱、學校→鐘樓 `bk_cupola`＋門、市政→柱頭柱礎、商店→波浪遮陽棚 `bk_awning`（取代原本 12 條長條）、天文台→肋條圓頂＋望遠鏡、燈塔→欄杆瞭望台＋燈室、帳篷→波浪垂簾、商辦／高樓→門＋屋頂設備（依 id 雜湊挑冷氣／水塔／太陽能板／碟型天線）。
+  - 地標 `KIT_MARKS`（r 值沿用程式版，放大倍數不變）：燈泡、棋盤＋騎士、鉛筆＋書堆＋鞦韆、看板外框（內容仍是畫布）、撲滿＋有邊框的金幣＋錢袋、愛心氣球＋禮物盒、貨櫃＋桁架吊車、摩天輪（車廂保持水平）、齒輪＋菜床＋澆水壺。缺零件就整個退回程式版。
+  - 海岸 `buildCoast()`：5 種岩石 InstancedMesh，26 叢散在沙灘外緣到淺水（避開跨海大橋、碼頭、河口、船的航線），在可走範圍的會 `blockWalk`；3 根海上石柱在航線內側。位置存在 `O.rocks`。
+- **地面陰影 `assets/terrain-ao.png`**（1024²，約 150 KB）：地形多了 uv，貼圖當 `map`（`NoColorSpace`，純乘法，空地＝1.0）。重做流程：立體模式主控台 `copy(JSON.stringify(Island3D.bakeDump()))` 存成 `blender/scene-dump.json` → `python3 blender/bake_terrain_ao.py`。**新增／移動建築或地標後要重烘**，沒重烘只是新建築底下少一圈柔和陰影（即時陰影照常），不會壞。
+- **開場運鏡**：每個分頁（sessionStorage `startupIslandIntro`）第一次進立體、導覽卡已關時播 9.5 秒：外海 → 海岸 → 繞指揮塔 → 降落到跟隨視角（CatmullRom 曲線，終點＝`camApply` 的正常位置，所以不會跳）。每格最多推進 0.1 秒（剛開始編譯著色器卡頓時不會直接跳到結尾）。寬銀幕黑邊＋片名 `#intro3d`，播放時 `body.intro3d-on` 淡出標題卡、工具列、頂列，`.world3d.intro` 淡出名牌、提示、小地圖。點畫面／滾輪／任何鍵／「略過開場」都會結束；`REDUCED`（減少動態）或 `?intro=0` 不播。`Island3D.intro()` 可重播。`cam.focus=[gx, gy, 高度]` 是截圖用的鏡頭定點（`camApply` 優先處理）。
+- 效能（SwiftShader 量）：走路視角 draw call 1273→1405（+10%）、三角形 53 萬→69 萬；鳥瞰 3269→3396、70 萬→100 萬。SW v41→v42。
+- 驗證（Playwright 1366×800、1000×620、390×844，SW 擋掉）：9 個地標與 12 種建築近拍、白天／夜晚、海岸與石柱、開場 6 個時間點、略過按鈕與按鍵、`?kit=0` 與 GLB 404 退回程式造型（只有一則警告）、手機無橫向溢出，無 page error。

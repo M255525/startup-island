@@ -2,6 +2,8 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="UTF-8">
+<!-- 立體島載入 Blender 模型用的 GLTFLoader 會 import 'three'：指到和 island3d.js 同一份 Three.js（版本要一起改） -->
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>創業島 · 從一個點子出發，走完整座島</title>
 <meta name="description" content="把 67 個線上創業工具與遊戲放進一座可以探索的島：公園、山丘、學校、河口碼頭、遊樂園等十個地點、工具接力線、創業者的一天與兩年創業旅程時間軸。">
@@ -197,6 +199,26 @@ body.view-3d #map{display:none}
 .hint3d b{color:var(--ink)}
 .load3d{position:absolute;inset:0;z-index:23;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:rgba(28,110,140,.9);color:#e9f6f9;text-align:center;padding:16px}
 .load3d[hidden]{display:none}
+/* 立體島開場運鏡（電影寬銀幕黑邊＋片名，點一下就略過） */
+.intro3d{position:absolute;inset:0;z-index:21;pointer-events:none}
+.intro3d[hidden]{display:none}
+.intro3d .ib{position:absolute;left:0;right:0;height:9vh;background:#071521;transition:transform .9s cubic-bezier(.6,0,.3,1)}
+.intro3d .ib-top{top:0}.intro3d .ib-bot{bottom:0}
+.intro3d.out .ib-top{transform:translateY(-100%)}.intro3d.out .ib-bot{transform:translateY(100%)}
+.intro-title{position:absolute;left:0;right:0;bottom:calc(9vh + 34px);text-align:center;color:#fff;text-shadow:0 2px 14px rgba(4,20,35,.55);opacity:0;animation:introIn 1.6s .9s forwards}
+.intro-title small{display:block;font:11px var(--f-mono);letter-spacing:.4em;opacity:.85}
+.intro-title b{display:block;font:400 clamp(34px,6vw,58px) var(--f-display);letter-spacing:.14em;margin:2px 0}
+.intro-title span{font-size:clamp(13px,1.6vw,16px);letter-spacing:.08em}
+.intro3d.out .intro-title{animation:none;opacity:0;transition:opacity .5s}
+.intro-skip{position:absolute;right:16px;bottom:calc(9vh + 12px);pointer-events:auto;border:1px solid rgba(255,255,255,.55);background:rgba(7,21,33,.45);color:#fff;border-radius:999px;padding:7px 16px;font:600 13px var(--f-body,inherit);cursor:pointer;backdrop-filter:blur(4px)}
+.intro-skip:hover{background:rgba(7,21,33,.7)}
+.intro3d.out .intro-skip{display:none}
+@keyframes introIn{to{opacity:1}}
+.world3d .lab3d,.world3d .hint3d,.world3d .mini3d{transition:opacity .6s}
+.world3d.intro .lab3d,.world3d.intro .hint3d,.world3d.intro .mini3d{opacity:0;pointer-events:none}
+#titleCard,#toolbar,.topbar{transition:opacity .6s}
+body.intro3d-on #titleCard,body.intro3d-on #toolbar,body.intro3d-on .topbar{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.intro3d{display:none}}
 .load3d .tiles{display:flex;gap:8px}
 .load3d .tiles i{width:16px;height:16px;transform:rotate(45deg) scaleY(.7);border-radius:3px;animation:hop 1s ease-in-out infinite}
 .load3d .tiles i:nth-child(2){animation-delay:.12s}.load3d .tiles i:nth-child(3){animation-delay:.24s}.load3d .tiles i:nth-child(4){animation-delay:.36s}
@@ -511,6 +533,9 @@ body.view-time .talk-card{bottom:216px}
       <div class="mini-head"><span class="eyebrow">Island Map</span><button type="button" id="miniPip" title="彈出成子母畫面，切到別的分頁也看得到">⧉ 子母畫面</button><button type="button" id="miniClose" aria-label="收起小地圖">×</button></div>
       <canvas id="miniCv" width="560" height="336" aria-label="小地圖：點一下走過去"></canvas>
     </section>
+    <div class="intro3d" id="intro3d" hidden><i class="ib ib-top"></i><i class="ib ib-bot"></i>
+      <div class="intro-title"><small>WELCOME ABOARD</small><b>創業島</b><span>從一個點子出發，走完整座島</span></div>
+      <button type="button" class="intro-skip" id="introSkip">略過開場 ›</button></div>
     <div class="load3d" id="load3d" hidden><div class="tiles"><i style="background:#f4b942"></i><i style="background:#2ec4b6"></i><i style="background:#ef6b8a"></i><i style="background:#4f9dff"></i></div><p>島嶼正在立起來…</p></div>
   </div>
 
