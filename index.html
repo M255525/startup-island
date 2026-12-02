@@ -6,7 +6,7 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>創業島 · 從一個點子出發，走完整座島</title>
-<meta name="description" content="把 69 個線上創業工具與遊戲放進一座可以探索的島：公園、山丘、學校、河口碼頭、遊樂園等十個地點、工具接力線、創業者的一天與兩年創業旅程時間軸。">
+<meta name="description" content="把 70 個線上創業工具與遊戲放進一座可以探索的島：公園、山丘、學校、河口碼頭、遊樂園等十個地點、工具接力線、創業者的一天與兩年創業旅程時間軸。">
 <meta name="theme-color" content="#1c6e8c">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -720,6 +720,8 @@ var TOOLS = [
    role:'回答在哪裡打仗、靠什麼贏、怎麼落地三個問題。', input:'商業模式', output:'三層策略藍圖'},
   {id:'new-product-strategy-studio', zone:'strategy', short:'新品策略', name:'新品開發策略工作室', lic:true, hour:[10,12], month:[2,5],
    role:'產品五層次、SWOT、定價和競品比較一次做完。', input:'產品構想', output:'定位與定價建議'},
+  {id:'market-size-estimator', zone:'strategy', short:'市場規模', name:'市場規模估算', hour:[11,12], month:[3,5],
+   role:'用由上而下（產業產值一路切比例）和由下而上（客戶數×次數×單價）兩種算法估 TAM／SAM／SOM，互相核對，再寫成計畫書的市場分析段落。', input:'產業數字與來源、客群、單價', output:'TAM／SAM／SOM、交叉核對燈號、SBIR 與營運計畫書段落'},
   {id:'swot-game', zone:'school', short:'SWOT 卡牌', name:'SWOT 卡牌配對', hour:[10,11], month:[1,3],
    role:'卡牌配對練習，熟悉優勢、劣勢、機會、威脅怎麼分。', input:'不需準備', output:'SWOT 判讀手感'},
   {id:'mentors-panel', zone:'strategy', short:'AI 顧問團', name:'AI 思維顧問團', hour:[22,24], month:[0,24],
@@ -891,6 +893,7 @@ var LINKS = [
   {id:'l39', name:'取好名字 → 規劃社群 → 開始發文', chain:['brand-name-checker','coffee-ig-planner','SocialPost'], desc:'名字和社群帳號先確認沒被用走，再規劃 IG 內容、寫第一批貼文。'},
   {id:'l40', name:'模擬開店 → 加盟還是自己開 → 挑地點', chain:['my-first-shop-sim','franchise-or-own-shop','shop-site-selector'], desc:'先在遊戲裡開一次店，再把加盟和自己開的錢攤開比較，決定方向後去挑地點。'},
   {id:'l41', name:'新品構想 → 群眾募資試水溫 → 寫貼文宣傳', chain:['new-product-strategy-studio','crowdfunding-reward-planner','SocialPost'], desc:'新品想清楚後，先算好回饋方案和不虧線再上募資，最後寫貼文把募資頁推出去。'},
+  {id:'l42', name:'商業模式 → 估市場有多大 → 寫貸款申請書', chain:['business-model-canvas-generator','market-size-estimator','phoenix-loan-generator'], desc:'商業模式想清楚後，用兩種算法估出市場規模，把有來源的數字帶進營運計畫與申請書。'},
   {id:'l34', name:'不知道用哪個 → 問導航 → 開店清單', chain:['ai-tool-navigator','shop-opening-checklist','phoenix-loan-generator'], desc:'先在 AI 工具導航說出想做的事，照它排的路線走，例如開店就接開店清單與鳳凰貸款。'},
   {id:'l29', name:'損益試算 → 人事成本 → 勞健保手續', chain:['restaurant-feasibility-calculator','employer-payroll-cost-calculator','shop-opening-checklist'], desc:'店的損益算過後，把每位員工的真實成本算清楚，再照清單辦勞健保。'},
   {id:'l24', name:'跨境電商冒險路線',  star:['animal-ecommerce-adventure','traffic-rank-estimator','amazon-logistics-game','product-title-generator','amazon-cost-calculator'], desc:'動物朋友帶你依序走過這些關卡。'}
@@ -1053,7 +1056,7 @@ var WATERS = [{at:[.9,9.9], r:.75}, {at:[16.0,11.3], r:.5}];          // 公園�
 // 每個工具在島上的位置（格子座標）
 var POS = {
   'business-idea-generator':[-.6,8.0], 'mandala-thinking':[1.1,7.9], 'scamper-thinking-generator':[2.6,8.6], 'six-thinking-hats-generator':[2.5,10.6], 'innovation-matrix-studio':[-.7,11.2],
-  'mentors-panel':[3.0,3.0], 'business-model-canvas-generator':[4.6,3.0], 'where-what-how-strategy-studio':[3.0,4.6], 'new-product-strategy-studio':[4.6,4.6], 'business-model-pattern-studio':[1.9,3.8],
+  'mentors-panel':[3.0,3.0], 'business-model-canvas-generator':[4.6,3.0], 'where-what-how-strategy-studio':[3.0,4.6], 'new-product-strategy-studio':[4.6,4.6], 'market-size-estimator':[4.5,6.15], 'business-model-pattern-studio':[1.9,3.8],
   'animal-ecommerce-adventure':[7.9,.4], 'swot-game':[9.4,.4], 'amazon-logistics-game':[7.9,2.2], 'industry-talent-generator':[9.4,2.2], 'teacher-classroom-helper':[8.65,3.9], 'my-first-shop-sim':[9.77,5.15], 'classroom-auction-game':[11.23,4.77], 'peer-review-board':[10.18,3.48], 'classroom-qa-wall':[6.88,3.81],
   'restaurant-feasibility-calculator':[13.2,2.5], 'restaurant-menu-mix-calculator':[14.9,2.5], 'tourism-hotel-feasibility-calculator':[16.4,2.5],
   'amazon-cost-calculator':[13.2,4.4], 'amazon-listing-mix-calculator':[14.9,4.4], 'ecommerce-health-dashboard':[16.4,4.4], 'employer-payroll-cost-calculator':[17.9,1.1], 'staff-shift-planner':[18.1,2.85],
@@ -3285,7 +3288,7 @@ var M_ALIAS = {
   'ai-tool-navigator':['導航', '工具導航', '用哪個', '哪個工具', '推薦工具', '工具推薦', '該用什麼', '不知道用什麼'],
   'business-idea-generator':['商業點子', '創業點子'], 'innovation-matrix-studio':['打版'],
   'six-thinking-hats-generator':['思考帽', '六帽'], 'mandala-thinking':['曼陀羅思考'],
-  'business-model-canvas-generator':['商業模式畫布', 'bmc'], 'business-model-pattern-studio':['商業模式大全'],
+  'business-model-canvas-generator':['商業模式畫布', 'bmc'], 'market-size-estimator':['市場規模', 'tam', 'sam', 'som', '市場有多大', '市場分析', '市場估算', '市場大小', '潛在市場', '可服務市場'], 'business-model-pattern-studio':['商業模式大全'],
   'where-what-how-strategy-studio':['策略工作室'], 'new-product-strategy-studio':['新品', '新產品'],
   'swot-game':['swot'], 'mentors-panel':['顧問團', '思維顧問'],
   'restaurant-feasibility-calculator':['餐飲店', '開餐廳'], 'restaurant-menu-mix-calculator':['菜單'],
