@@ -6,7 +6,7 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>創業島 · 從一個點子出發，走完整座島</title>
-<meta name="description" content="把 70 個線上創業工具與遊戲放進一座可以探索的島：公園、山丘、學校、河口碼頭、遊樂園等十個地點、工具接力線、創業者的一天與兩年創業旅程時間軸。">
+<meta name="description" content="把 71 個線上創業工具與遊戲放進一座可以探索的島：公園、山丘、學校、河口碼頭、遊樂園等十個地點、工具接力線、創業者的一天與兩年創業旅程時間軸。">
 <meta name="theme-color" content="#1c6e8c">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -798,6 +798,8 @@ var TOOLS = [
    role:'算出請一個人的真實成本：薪水之外的勞健保、職災、勞退、補充保費、年終與特休。', input:'月薪、加班、年終、年資', output:'每人與全公司人事成本'},
   {id:'staff-shift-planner', zone:'calc', short:'員工排班', name:'員工排班表', hour:[14,15], month:[5,9],
    role:'排一週的班表，自動排班並檢查勞基法工時（每日 12 小時、換班間隔 11 小時、例假），順便算出加班費與人力成本。', input:'班別、人員、每班需要幾人', output:'一週班表、違規檢查、人力成本'},
+  {id:'shop-monthly-checkup', zone:'calc', short:'月度健檢', name:'開店後月度健檢', hour:[21,22], month:[13,24],
+   role:'開店後每月填營業額、來客和各項成本，用紅黃綠燈看食材、人事、租金比，對照開店前的預估、上個月與去年同月，算損益兩平與回本進度，列出該先處理的問題。', input:'每月營業額、來客數、各項成本、開店前預估', output:'六項比率燈號、損益兩平、診斷與建議'},
   {id:'ecommerce-health-dashboard', zone:'calc', short:'電商健檢', name:'跨境電商健檢總覽儀表板', hour:[21,22], month:[12,24],
    role:'讀取商品組合資料，逐項檢查店鋪健康度。', input:'商品組合資料', output:'健檢清單'},
 
@@ -894,6 +896,8 @@ var LINKS = [
   {id:'l40', name:'模擬開店 → 加盟還是自己開 → 挑地點', chain:['my-first-shop-sim','franchise-or-own-shop','shop-site-selector'], desc:'先在遊戲裡開一次店，再把加盟和自己開的錢攤開比較，決定方向後去挑地點。'},
   {id:'l41', name:'新品構想 → 群眾募資試水溫 → 寫貼文宣傳', chain:['new-product-strategy-studio','crowdfunding-reward-planner','SocialPost'], desc:'新品想清楚後，先算好回饋方案和不虧線再上募資，最後寫貼文把募資頁推出去。'},
   {id:'l42', name:'商業模式 → 估市場有多大 → 寫貸款申請書', chain:['business-model-canvas-generator','market-size-estimator','phoenix-loan-generator'], desc:'商業模式想清楚後，用兩種算法估出市場規模，把有來源的數字帶進營運計畫與申請書。'},
+  {id:'l43', name:'開店前試算 → 開店後每月健檢 → 調整菜單', chain:['restaurant-feasibility-calculator','shop-monthly-checkup','restaurant-menu-mix-calculator'], desc:'開店前估好的損益，開店後每月拿實際數字對照；食材比偏高就回去調整菜單組合。'},
+  {id:'l44', name:'開幕 → 每月健檢 → 調整排班', chain:['shop-opening-checklist','shop-monthly-checkup','staff-shift-planner'], desc:'照清單把店開起來，之後每月看健檢；人事比亮紅燈時，先從班表下手。'},
   {id:'l34', name:'不知道用哪個 → 問導航 → 開店清單', chain:['ai-tool-navigator','shop-opening-checklist','phoenix-loan-generator'], desc:'先在 AI 工具導航說出想做的事，照它排的路線走，例如開店就接開店清單與鳳凰貸款。'},
   {id:'l29', name:'損益試算 → 人事成本 → 勞健保手續', chain:['restaurant-feasibility-calculator','employer-payroll-cost-calculator','shop-opening-checklist'], desc:'店的損益算過後，把每位員工的真實成本算清楚，再照清單辦勞健保。'},
   {id:'l24', name:'跨境電商冒險路線',  star:['animal-ecommerce-adventure','traffic-rank-estimator','amazon-logistics-game','product-title-generator','amazon-cost-calculator'], desc:'動物朋友帶你依序走過這些關卡。'}
@@ -1059,7 +1063,7 @@ var POS = {
   'mentors-panel':[3.0,3.0], 'business-model-canvas-generator':[4.6,3.0], 'where-what-how-strategy-studio':[3.0,4.6], 'new-product-strategy-studio':[4.6,4.6], 'market-size-estimator':[4.5,6.15], 'business-model-pattern-studio':[1.9,3.8],
   'animal-ecommerce-adventure':[7.9,.4], 'swot-game':[9.4,.4], 'amazon-logistics-game':[7.9,2.2], 'industry-talent-generator':[9.4,2.2], 'teacher-classroom-helper':[8.65,3.9], 'my-first-shop-sim':[9.77,5.15], 'classroom-auction-game':[11.23,4.77], 'peer-review-board':[10.18,3.48], 'classroom-qa-wall':[6.88,3.81],
   'restaurant-feasibility-calculator':[13.2,2.5], 'restaurant-menu-mix-calculator':[14.9,2.5], 'tourism-hotel-feasibility-calculator':[16.4,2.5],
-  'amazon-cost-calculator':[13.2,4.4], 'amazon-listing-mix-calculator':[14.9,4.4], 'ecommerce-health-dashboard':[16.4,4.4], 'employer-payroll-cost-calculator':[17.9,1.1], 'staff-shift-planner':[18.1,2.85],
+  'amazon-cost-calculator':[13.2,4.4], 'amazon-listing-mix-calculator':[14.9,4.4], 'ecommerce-health-dashboard':[16.4,4.4], 'employer-payroll-cost-calculator':[17.9,1.1], 'staff-shift-planner':[18.1,2.85], 'shop-monthly-checkup':[19.0,4.2],
   'ai-tool-navigator':[12.22,10.93],
   'content-workflow-studio-cf':[10.9,7.6], 'node-pack-designer-cf':[12.3,7.4],
   'loan-eligibility-checker':[15.2,9.6], 'phoenix-loan-generator':[16.9,9.6], 'shop-opening-checklist':[14.5,10.9], 'shop-site-selector':[16.0,11.0], 'franchise-or-own-shop':[13.7,8.8], 'crowdfunding-reward-planner':[13.5,12.4],
@@ -3291,7 +3295,7 @@ var M_ALIAS = {
   'business-model-canvas-generator':['商業模式畫布', 'bmc'], 'market-size-estimator':['市場規模', 'tam', 'sam', 'som', '市場有多大', '市場分析', '市場估算', '市場大小', '潛在市場', '可服務市場'], 'business-model-pattern-studio':['商業模式大全'],
   'where-what-how-strategy-studio':['策略工作室'], 'new-product-strategy-studio':['新品', '新產品'],
   'swot-game':['swot'], 'mentors-panel':['顧問團', '思維顧問'],
-  'restaurant-feasibility-calculator':['餐飲店', '開餐廳'], 'restaurant-menu-mix-calculator':['菜單'],
+  'restaurant-feasibility-calculator':['餐飲店', '開餐廳'], 'restaurant-menu-mix-calculator':['菜單'], 'shop-monthly-checkup':['月報', '健檢', '每月', '開店後', '營收', '來客', '客單價', '坪效', '食材比', '人事比', '租金比', '回本'],
   'tourism-hotel-feasibility-calculator':['飯店', '民宿', '旅館'], 'amazon-cost-calculator':['亞馬遜成本', 'fba', 'fbm'],
   'amazon-listing-mix-calculator':['商品組合'], 'employer-payroll-cost-calculator':['人事成本', '人事', '薪資', '薪水', '請人', '員工成本', '勞退', '健保費', '補充保費', '年終'], 'staff-shift-planner':['排班', '班表', '輪班', '排休', '工時', '加班', '例假', '休息日', '大夜', '兼職排班'], 'loan-eligibility-checker':['貸款資格'], 'shop-opening-checklist':['開店', '開業', '登記', '稅籍', '勞健保', '手續'], 'classroom-qa-wall':['提問牆', '匿名提問', '提問', '發問', '舉手', '不敢問', '問老師', 'q&a', 'qa', '文字雲', '詞雲', '一個詞'], 'my-first-shop-sim':['開店模擬', '經營模擬', '模擬遊戲', '第一家店', '開店遊戲'], 'peer-review-board':['互評', '同儕', '同學評分', '報告評分', '上台報告', '發表會', '評分量表', '回饋單', '自評'], 'classroom-auction-game':['拍賣', '競標', '出價', '喊價', '標售', '贏家詛咒', '機會成本'], 'teacher-classroom-helper':['課堂', '上課', '講師', '抽籤', '點名', '分組', '搶答', '投票', '測驗', '考試', '計時'], 'phoenix-loan-generator':['鳳凰'],
   'industry-talent-generator':['產業人才', '開課申請'], 'coffee-ig-planner':['instagram', 'ig規劃'], 'franchise-or-own-shop':['加盟', '加盟金', '權利金', '自己開', '自創品牌', '加盟合約', '加盟總部', '保證金'], 'crowdfunding-reward-planner':['群眾募資', '募資', '集資', '回饋方案', '早鳥', '預購', '募資目標'],
